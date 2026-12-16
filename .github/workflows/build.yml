@@ -1,22 +1,19 @@
-name: Build sing-box for Windows
-
+name: Build sing-box-for-windows
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 2 * * *"
-
 permissions:
   contents: write
-
 concurrency:
-  group: windows-auto-build
+  group: sfw-build
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout upstream Windows client
+      - name: Checkout sing-box-for-windows
         uses: actions/checkout@v4
         with:
           repository: SagerNet/sing-box-for-windows
@@ -32,32 +29,32 @@ jobs:
           path: sing-box
           persist-credentials: false
 
-      - name: Set up Go
+      - name: Setup Go
         uses: actions/setup-go@v5
         with:
           go-version: stable
           check-latest: true
 
-      - name: Set up .NET
+      - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      # ✅ 官方同款：独立安装 Windows 原生 Zig
+      # ✅ 官方原版 CI 使用这个 action 安装原生 Windows Zig，不要用MSYS2里的zig包
       - name: Setup Zig
         uses: goto-bus-stop/setup-zig@v2
         with:
           version: 0.13.0
 
-      - name: Set up MSYS2 tools
+      - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          install: make zip
+          install: make
           path-type: inherit
 
-      - name: Build Windows x64
+      - name: Step1: Compile libbox (CRITICAL)
         shell: msys2 {0}
         env:
           SING_BOX: ../sing-box
@@ -65,46 +62,37 @@ jobs:
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
-          echo "Go:"
-          go version
-          echo ".NET:"
-          dotnet --version
-          echo "Make:"
-          make --version
-          echo "Zig check:"
+          echo "===== Check zig ====="
           which zig
           zig version
-          # 分步执行，优先验证 libbox 是否编译成功
+          echo "===== make libbox ====="
           make libbox
+          echo "===== List nuget output ====="
+          ls -la build/nuget || echo "nuget dir missing!"
+
+      - name: Step2: Build GUI
+        shell: msys2 {0}
+        env:
+          SING_BOX: ../sing-box
+          MSYS2_ARG_CONV_EXCL: "*"
+        working-directory: sing-box-for-windows
+        run: |
+          set -euo pipefail
           make build ARCH=x64
 
-      - name: Package build output
+      - name: Package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:GITHUB_WORKSPACE 'sing-box-for-windows/build/SFW-win-x64'
-          if (!(Test-Path (Join-Path $source 'SFW.exe'))) {
-            throw "Build output not found or SFW.exe is missing: $source"
+          $src = Join-Path $env:GITHUB_WORKSPACE 'sing-box-for-windows/build/SFW-win-x64'
+          if (!(Test-Path (Join-Path $src 'SFW.exe'))) {
+            throw "SFW.exe not found"
           }
-          $versionLine = Select-String -Path 'sing-box-for-windows/Directory.Build.props' -Pattern '<Version>(.*?)</Version>'
-          $version = if ($versionLine) { $versionLine.Matches[0].Groups[1].Value } else { 'dev' }
-          $shortSha = (git -C 'sing-box-for-windows' rev-parse --short HEAD).Trim()
-          $tag = "auto-$version-$shortSha-run$env:GITHUB_RUN_NUMBER"
-          $zip = "SFW-win-x64-$version-$shortSha.zip"
-          Compress-Archive -Path (Join-Path $source '*') -DestinationPath $zip -Force
-          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "PACKAGE=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CLIENT_SHA=$((git -C 'sing-box-for-windows' rev-parse HEAD).Trim())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CORE_SHA=$((git -C 'sing-box' rev-parse HEAD).Trim())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Compress-Archive -Path "$src/*" -DestinationPath "SFW-win-x64.zip" -Force
 
-      - name: Publish GitHub prerelease
+      - name: Upload Release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          gh release create "$env:TAG" "$env:PACKAGE" `
-            --repo "${{ github.repository }}" `
-            --title "自动构建 $env:TAG" `
-            --prerelease `
-            --notes "由 GitHub Actions 自动构建。`n`nWindows x64。`n客户端源码提交：$env:CLIENT_SHA`n核心源码提交：$env:CORE_SHA"
+          gh release create "auto-build-$(Get-Date -Format yyyyMMddHHmm)" "SFW-win-x64.zip" --prerelease
