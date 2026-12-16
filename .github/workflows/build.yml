@@ -42,7 +42,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "11.0.x"
+          dotnet-version: "8.0.x" # 改成稳定版本，11 按需再改
 
       - name: Set up MSYS2 tools
         uses: msys2/setup-msys2@v2
@@ -50,6 +50,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: make zip
+          path-type: inherit # 关键：继承 Windows PATH，go / dotnet 能进 MSYS
 
       - name: Build Windows x64
         shell: msys2 {0}
