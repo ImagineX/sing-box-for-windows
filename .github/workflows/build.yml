@@ -1,6 +1,6 @@
 name: Build sing-box-for-windows
 on:
-  workflow_dispatch:
+  workflow_dispatch
 
 permissions:
   contents: write
@@ -54,6 +54,19 @@ jobs:
           install: make mingw-w64-ucrt-x86_64-gcc
           path-type: inherit
 
+      - name: Build libbox in sing-box core
+        shell: msys2 {0}
+        env:
+          MSYS2_ARG_CONV_EXCL: "*"
+          PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0
+        working-directory: sing-box
+        run: |
+          set -euo pipefail
+          echo "===== Build libbox inside sing-box core ====="
+          make libbox VERSION="1.15.0-beta.1"
+          echo "===== list libbox output ====="
+          ls -la experimental/libbox/ || true
+
       - name: Build SFW
         shell: msys2 {0}
         env:
@@ -63,14 +76,6 @@ jobs:
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
-          echo "===== Check zig ====="
-          which zig
-          zig version
-          echo "===== Check gcc ====="
-          which gcc
-          gcc --version
-          echo "===== Check powershell full path ====="
-          ls -la /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
           echo "===== make build ARCH=x64 ====="
           make build ARCH=x64
           echo "===== Check output ====="
