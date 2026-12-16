@@ -240,7 +240,11 @@ jobs:
           $arch = "${{ matrix.arch }}"
           $source = "build/SFW-win-$arch"
           $sizeKb = [int][math]::Ceiling((Get-ChildItem $source -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1KB)
-          $fileVersion = ($env:APP_VERSION -split '-')[0] + '.0'
+
+          # VIProductVersion must be X.X.X.X, so pad the version to four parts.
+          $parts = @((($env:APP_VERSION -split '-')[0]) -split '\.')
+          while ($parts.Count -lt 4) { $parts += '0' }
+          $fileVersion = $parts[0..3] -join '.'
 
           makensis -V2 -INPUTCHARSET UTF8 `
             "-DARCH=$arch" `
