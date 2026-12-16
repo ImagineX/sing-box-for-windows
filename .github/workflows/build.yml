@@ -3,8 +3,10 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "17 2 * * *"
+
 permissions:
   contents: write
+
 concurrency:
   group: sfw-build
   cancel-in-progress: false
@@ -40,7 +42,6 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      # ✅ 官方原版 CI 使用这个 action 安装原生 Windows Zig，不要用MSYS2里的zig包
       - name: Setup Zig
         uses: goto-bus-stop/setup-zig@v2
         with:
@@ -54,7 +55,7 @@ jobs:
           install: make
           path-type: inherit
 
-      - name: Step1: Compile libbox (CRITICAL)
+      - name: Step1 Compile libbox
         shell: msys2 {0}
         env:
           SING_BOX: ../sing-box
@@ -70,7 +71,7 @@ jobs:
           echo "===== List nuget output ====="
           ls -la build/nuget || echo "nuget dir missing!"
 
-      - name: Step2: Build GUI
+      - name: Step2 Build GUI
         shell: msys2 {0}
         env:
           SING_BOX: ../sing-box
