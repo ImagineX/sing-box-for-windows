@@ -1,6 +1,6 @@
 name: Build sing-box-for-windows
 on:
-  workflow_dispatch
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -21,12 +21,12 @@ jobs:
           path: sing-box-for-windows
           persist-credentials: false
 
-      - name: Checkout sing-box core
+      - name: Checkout sing-box core (inside, native layout)
         uses: actions/checkout@v4
         with:
           repository: SagerNet/sing-box
           ref: testing
-          path: sing-box
+          path: sing-box-for-windows/sing-box
           persist-credentials: false
 
       - name: Setup Go
@@ -54,32 +54,33 @@ jobs:
           install: make mingw-w64-ucrt-x86_64-gcc
           path-type: inherit
 
-      - name: Build libbox in sing-box core
+      - name: Debug layout and files
         shell: msys2 {0}
-        env:
-          MSYS2_ARG_CONV_EXCL: "*"
-          PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0
-        working-directory: sing-box
+        working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
-          echo "===== Build libbox inside sing-box core ====="
-          make libbox VERSION="1.15.0-beta.1"
-          echo "===== list libbox output ====="
-          ls -la experimental/libbox/ || true
+          echo "===== pwd ====="
+          pwd
+          echo "===== dir list ====="
+          ls -la
+          echo "===== sing-box subdir ====="
+          ls -la sing-box/
+          echo "===== Build.ps1 content head ====="
+          head -n 30 Build.ps1
 
       - name: Build SFW
         shell: msys2 {0}
         env:
-          SING_BOX: ../sing-box
+          # 原生布局下，SING_BOX 默认为 ./sing-box，一般可以不覆盖
           MSYS2_ARG_CONV_EXCL: "*"
           PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
           echo "===== make build ARCH=x64 ====="
-          make build ARCH=x64
-          echo "===== Check output ====="
-          ls -la build/ || echo "WARN: build dir not found"
+          make build ARCH=x64 VERSION="1.15.0-beta.1"
+          echo "===== build folder ====="
+          ls -la build/ || true
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
