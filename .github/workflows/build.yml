@@ -54,12 +54,12 @@ jobs:
           install: make mingw-w64-ucrt-x86_64-gcc
           path-type: inherit
 
-      - name: Build lib_windows (libbox + nuget)
+      - name: Build SFW
         shell: msys2 {0}
         env:
           SING_BOX: ../sing-box
           MSYS2_ARG_CONV_EXCL: "*"
-          PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin
+          PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
@@ -69,16 +69,12 @@ jobs:
           echo "===== Check gcc ====="
           which gcc
           gcc --version
-          echo "===== make lib_windows ====="
-          make lib_windows VERSION="1.15.0-beta.1"
-          echo "===== nuget dir ====="
-          ls -la build/nuget
-
-      - name: Run Build.ps1
-        shell: pwsh
-        working-directory: sing-box-for-windows
-        run: |
-          .\Build.ps1 -Architecture x64 -Version "1.15.0-beta.1"
+          echo "===== Check powershell full path ====="
+          ls -la /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+          echo "===== make build ARCH=x64 ====="
+          make build ARCH=x64
+          echo "===== Check output ====="
+          ls -la build/ || echo "WARN: build dir not found"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
