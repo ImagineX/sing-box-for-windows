@@ -41,21 +41,22 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x" # 👉 这里根据csproj的TargetFramework修改！
+          dotnet-version: "8.0.x"
 
       - name: Set up MSYS2 tools
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          install: make zip
+          install: make zip mingw-w64-ucrt-x86_64-zig
           path-type: inherit
 
       - name: Build Windows x64
         shell: msys2 {0}
         env:
           SING_BOX: ../sing-box
-          MSYS2_ARG_CONV_EXCL: "*" # 新增：禁止MSYS自动改写路径
+          MSYS2_ARG_CONV_EXCL: "*"
+          CC: "zig cc"
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
@@ -65,6 +66,7 @@ jobs:
           dotnet --version
           echo "Make:"
           make --version
+          zig version
           make build ARCH=x64
 
       - name: Package build output
