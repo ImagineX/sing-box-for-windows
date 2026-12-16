@@ -1,8 +1,6 @@
 name: Build sing-box-for-windows
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "17 2 * * *"
 
 permissions:
   contents: write
@@ -18,7 +16,7 @@ jobs:
       - name: Checkout sing-box-for-windows
         uses: actions/checkout@v4
         with:
-          repository: SagerNet/sing-box
+          repository: SagerNet/sing-box-for-windows
           ref: dev
           path: sing-box-for-windows
           persist-credentials: false
@@ -76,20 +74,10 @@ jobs:
           echo "===== Check nuget output ====="
           ls -la build/nuget || echo "WARN: build/nuget not found"
 
-      - name: Package
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $src = Join-Path $env:GITHUB_WORKSPACE 'sing-box-for-windows/build/SFW-win-x64'
-          if (!(Test-Path (Join-Path $src 'SFW.exe'))) {
-            throw "SFW.exe not found at $src"
-          }
-          Compress-Archive -Path "$src/*" -DestinationPath "SFW-win-x64.zip" -Force
-
-      - name: Upload Release Asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $tag = "auto-build-$(Get-Date -Format yyyyMMddHHmm)"
-          gh release create $tag "SFW-win-x64.zip" --prerelease
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SFW-win-x64
+          path: |
+            sing-box-for-windows/build/SFW-win-x64
+          if-no-files-found: warn
