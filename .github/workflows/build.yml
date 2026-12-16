@@ -59,7 +59,7 @@ jobs:
         env:
           SING_BOX: ../sing-box
           MSYS2_ARG_CONV_EXCL: "*"
-          PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin
+          PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin:/c/Windows/System32
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
@@ -69,6 +69,8 @@ jobs:
           echo "===== Check gcc ====="
           which gcc
           gcc --version
+          echo "===== Check powershell ====="
+          which powershell.exe
           echo "===== make build ARCH=x64 ====="
           make build ARCH=x64
           echo "===== Check nuget output ====="
