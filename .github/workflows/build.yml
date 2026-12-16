@@ -1,85 +1,270 @@
-name: Build sing-box-for-windows
+name: Build
+
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build (defaults to <Version> in Directory.Build.props)
+        required: false
+        type: string
+      sing_box_ref:
+        description: sing-box branch, tag or commit used to build libbox
+        required: false
+        default: testing
+        type: string
+      installer:
+        description: Build the NSIS installer in addition to the portable zip
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: write
 
+env:
+  SING_BOX_REPOSITORY: SagerNet/sing-box
+  SING_BOX_REF: ${{ inputs.sing_box_ref || 'testing' }}
+  DOTNET_VERSION: 11.0.x
+
 concurrency:
-  group: sfw-build
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  libbox:
+    name: libbox (native libraries)
     runs-on: windows-latest
+    timeout-minutes: 60
+
     steps:
       - name: Checkout sing-box-for-windows
         uses: actions/checkout@v4
-        with:
-          repository: SagerNet/sing-box-for-windows
-          ref: dev
-          path: sing-box-for-windows
-          persist-credentials: false
 
-      - name: Checkout sing-box core (sibling, ../sing-box)
+      - name: Checkout sing-box
         uses: actions/checkout@v4
         with:
-          repository: SagerNet/sing-box
-          ref: testing
+          repository: ${{ env.SING_BOX_REPOSITORY }}
+          ref: ${{ env.SING_BOX_REF }}
           path: sing-box
-          persist-credentials: false
+          fetch-depth: 1
 
-      - name: Setup Go
+      - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: stable
-          check-latest: true
+          go-version-file: sing-box/go.mod
+          cache: true
+          cache-dependency-path: sing-box/go.sum
 
-      - name: Setup .NET
+      - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Setup Zig
-        id: setup-zig
-        uses: goto-bus-stop/setup-zig@v2
-        with:
-          version: 0.13.0
-
-      - name: Setup MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: make mingw-w64-ucrt-x86_64-gcc
-          path-type: inherit
-
-      - name: Debug layout
-        shell: msys2 {0}
-        working-directory: sing-box-for-windows
-        run: |
-          set -euo pipefail
-          echo "pwd: $(pwd)"
-          echo "ls ../"
-          ls -la ../
-          echo "ls ../sing-box"
-          ls -la ../sing-box || true
-
-      - name: Build SFW
-        shell: msys2 {0}
+      - name: Resolve version
+        shell: pwsh
         env:
-          MSYS2_ARG_CONV_EXCL: "*"
-          PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0
-        working-directory: sing-box-for-windows
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          set -euo pipefail
-          make build ARCH=x64
-          ls -la build/
+          $version = $env:INPUT_VERSION
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            $version = (Select-String -Path 'Directory.Build.props' -Pattern '<Version>(.+?)</Version>').Matches[0].Groups[1].Value
+          }
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Version: $version"
 
-      - name: Upload artifact
+      - name: Build libbox NuGet package
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:GITHUB_WORKSPACE 'build'
+          Push-Location sing-box
+          try {
+            go tool sing-ffi build experimental/libbox/ffi.json `
+              --set "VERSION=$env:APP_VERSION" `
+              --set "OUT=$out" `
+              --platform windows
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Collect native DLLs and drivers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $singBox = Join-Path $env:GITHUB_WORKSPACE 'sing-box'
+          $native = Join-Path $env:GITHUB_WORKSPACE 'build/native'
+
+          function Get-GoListPath {
+            param([string[]] $Arguments)
+            $result = & go @Arguments
+            if ($LASTEXITCODE -ne 0) { throw "go $($Arguments -join ' ') failed" }
+            return ($result | Select-Object -Last 1).Trim()
+          }
+
+          $archMap = [ordered]@{ amd64 = 'win-x64'; arm64 = 'win-arm64' }
+
+          # libcronet.dll (Chromium network stack) for both architectures
+          foreach ($arch in $archMap.Keys) {
+            $rid = $archMap[$arch]
+            $dst = Join-Path $native $rid
+            New-Item -ItemType Directory -Force -Path (Join-Path $dst 'licenses') | Out-Null
+            $cronet = Get-GoListPath @('-C', $singBox, 'list', '-tags', 'with_purego', '-f', '{{.Dir}}', "github.com/sagernet/cronet-go/lib/windows_$arch")
+            Copy-Item -LiteralPath (Join-Path $cronet 'libcronet.dll') -Destination $dst -Force
+            Copy-Item -LiteralPath (Join-Path $cronet 'LICENSE') -Destination (Join-Path $dst 'licenses/cronet.txt') -Force
+          }
+
+          # USB over IP drivers from sing-usbip
+          $usbip = Get-GoListPath @('-C', $singBox, 'list', '-f', '{{.Module.Dir}}', 'github.com/sagernet/sing-usbip/driverassets')
+          foreach ($arch in $archMap.Keys) {
+            $rid = $archMap[$arch]
+            $dst = Join-Path $native $rid
+            foreach ($driver in 'vboxusb', 'usbipvhci') {
+              $driverDir = Join-Path $usbip "internal/$driver/assets/$arch"
+              Get-ChildItem -LiteralPath $driverDir -File |
+                Where-Object { $_.Extension -in '.sys', '.inf', '.cat' } |
+                Copy-Item -Destination $dst -Force
+            }
+            Get-ChildItem -LiteralPath (Join-Path $usbip "internal/vboxusb/assets/$arch") -File -Filter '*.license' |
+              Copy-Item -Destination (Join-Path $dst 'licenses') -Force
+            Copy-Item -LiteralPath (Join-Path $usbip 'internal/usbipvhci/assets/LICENSE.txt') -Destination (Join-Path $dst 'licenses/usbip-win2.txt') -Force
+          }
+
+          # WinDivert (x64 only)
+          Copy-Item -LiteralPath (Join-Path $singBox 'common/windivert/assets/WinDivert64.sys') -Destination (Join-Path $native 'win-x64') -Force
+          Copy-Item -LiteralPath (Join-Path $singBox 'common/windivert/assets/LICENSE.txt') -Destination (Join-Path $native 'win-x64/licenses/WinDivert.txt') -Force
+
+      - name: Verify libbox output
+        shell: pwsh
+        run: |
+          $required = @(
+            'build/nuget/SagerNet.Libbox.0.0.0-local.nupkg',
+            'build/native/win-x64/libcronet.dll',
+            'build/native/win-arm64/libcronet.dll'
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path $file)) { throw "Missing $file" }
+          }
+
+      - name: Upload libbox
         uses: actions/upload-artifact@v4
         with:
-          name: SFW-win-x64
+          name: libbox
+          path: build
+          if-no-files-found: error
+          retention-days: 1
+
+  app:
+    name: app (${{ matrix.arch }})
+    needs: libbox
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+
+    steps:
+      - name: Checkout sing-box-for-windows
+        uses: actions/checkout@v4
+
+      - name: Download libbox
+        uses: actions/download-artifact@v4
+        with:
+          name: libbox
+          path: build
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Resolve version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $version = $env:INPUT_VERSION
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            $version = (Select-String -Path 'Directory.Build.props' -Pattern '<Version>(.+?)</Version>').Matches[0].Groups[1].Value
+          }
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build installer support
+        shell: pwsh
+        run: |
+          dotnet build Installer/Support/InstallerSupport.csproj -c Release -o build/installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish application
+        shell: pwsh
+        run: |
+          ./Build.ps1 -Architecture "${{ matrix.arch }}" -Version "$env:APP_VERSION"
+
+      - name: Package application
+        shell: pwsh
+        run: |
+          $arch = "${{ matrix.arch }}"
+          $source = "build/SFW-win-$arch"
+          if (-not (Test-Path (Join-Path $source 'SFW.exe'))) { throw "SFW.exe was not published" }
+          $zip = "build/SFW-$env:APP_VERSION-$arch.zip"
+          7z a -tzip $zip "$source\*" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Failed to create $zip" }
+          Write-Host "Created $zip"
+
+      - name: Build installer
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.installer }}
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress | Out-Null
+          $env:Path = "C:\Program Files (x86)\NSIS;$env:Path"
+
+          $arch = "${{ matrix.arch }}"
+          $source = "build/SFW-win-$arch"
+          $sizeKb = [int][math]::Ceiling((Get-ChildItem $source -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1KB)
+          $fileVersion = ($env:APP_VERSION -split '-')[0] + '.0'
+
+          makensis -V2 -INPUTCHARSET UTF8 `
+            "-DARCH=$arch" `
+            "-DVERSION=$($env:APP_VERSION)" `
+            "-DFILE_VERSION=$fileVersion" `
+            "-DSIZE_KB=$sizeKb" `
+            Installer/SFW.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload application
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-box-windows-${{ matrix.arch }}
           path: |
-            sing-box-for-windows/build/SFW-win-x64
-          if-no-files-found: warn
+            build/SFW-*.zip
+            build/SFW-*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: app
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          mapfile -t files < <(find artifacts -type f)
+          printf '%s\n' "${files[@]}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" --title "$tag" --generate-notes
+          fi
