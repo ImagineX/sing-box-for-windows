@@ -1,53 +1,98 @@
-
 name: Build sing-box for Windows
 
 on:
   workflow_dispatch:
-  push:
-    branches: [dev]
+  schedule:
+    # 每天 UTC 02:17（北京时间 10:17）自动检查并构建
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-auto-build
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-      - name: Checkout Windows client
+      - name: Checkout upstream Windows client
         uses: actions/checkout@v4
         with:
+          repository: SagerNet/sing-box-for-windows
+          ref: dev
           path: sing-box-for-windows
+          persist-credentials: false
 
       - name: Checkout sing-box core
         uses: actions/checkout@v4
         with:
           repository: SagerNet/sing-box
+          ref: testing
           path: sing-box
+          persist-credentials: false
 
-      - name: Setup Go
+      - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: stable
+          check-latest: true
 
-      - name: Setup .NET
+      - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '11.0.x'
+          dotnet-version: "11.0.x"
 
-      - name: Setup MSYS2
+      - name: Set up MSYS2 tools
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
-          install: make
+          msystem: UCRT64
+          update: true
+          install: make zip
 
-      - name: Build
+      - name: Build Windows x64
         shell: msys2 {0}
+        env:
+          SING_BOX: ../sing-box
+        working-directory: sing-box-for-windows
         run: |
-          cd sing-box-for-windows
+          set -euo pipefail
+          echo "Go:"
+          go version
+          echo ".NET:"
+          dotnet --version
+          echo "Make:"
+          make --version
           make build ARCH=x64
 
-      - name: Upload EXE package
-        uses: actions/upload-artifact@v4
-        with:
-          name: SFW-win-x64
-          path: sing-box-for-windows/build/SFW-win-x64/
-          if-no-files-found: error
-          retention-days: 30
+      - name: Package build output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'sing-box-for-windows/build/SFW-win-x64'
+          if (!(Test-Path (Join-Path $source 'SFW.exe'))) {
+            throw "Build output not found or SFW.exe is missing: $source"
+          }
+          $versionLine = Select-String -Path 'sing-box-for-windows/Directory.Build.props' -Pattern '<Version>(.*?)</Version>'
+          $version = if ($versionLine) { $versionLine.Matches[0].Groups[1].Value } else { 'dev' }
+          $shortSha = (git -C 'sing-box-for-windows' rev-parse --short HEAD).Trim()
+          $tag = "auto-$version-$shortSha-run$env:GITHUB_RUN_NUMBER"
+          $zip = "SFW-win-x64-$version-$shortSha.zip"
+          Compress-Archive -Path (Join-Path $source '*') -DestinationPath $zip -Force
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PACKAGE=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CLIENT_SHA=$((git -C 'sing-box-for-windows' rev-parse HEAD).Trim())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CORE_SHA=$((git -C 'sing-box' rev-parse HEAD).Trim())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release create "$env:TAG" "$env:PACKAGE" `
+            --repo "${{ github.repository }}" `
+            --title "自动构建 $env:TAG" `
+            --prerelease `
+            --notes "由 GitHub Actions 自动构建。`n`nWindows x64。`n客户端源码提交：$env:CLIENT_SHA`n核心源码提交：$env:CORE_SHA"
