@@ -43,6 +43,7 @@ jobs:
           dotnet-version: "8.0.x"
 
       - name: Setup Zig
+        id: setup-zig
         uses: goto-bus-stop/setup-zig@v2
         with:
           version: 0.13.0
@@ -55,31 +56,22 @@ jobs:
           install: make
           path-type: inherit
 
-      - name: Step1 Compile libbox
+      - name: Build SFW
         shell: msys2 {0}
         env:
           SING_BOX: ../sing-box
           MSYS2_ARG_CONV_EXCL: "*"
+          PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
-          echo "===== Check zig ====="
+          echo "===== Check zig in MSYS2 PATH ====="
           which zig
           zig version
-          echo "===== make libbox ====="
-          make libbox
-          echo "===== List nuget output ====="
-          ls -la build/nuget || echo "nuget dir missing!"
-
-      - name: Step2 Build GUI
-        shell: msys2 {0}
-        env:
-          SING_BOX: ../sing-box
-          MSYS2_ARG_CONV_EXCL: "*"
-        working-directory: sing-box-for-windows
-        run: |
-          set -euo pipefail
+          echo "===== make build ARCH=x64 ====="
           make build ARCH=x64
+          echo "===== Check nuget output ====="
+          ls -la build/nuget || echo "WARN: build/nuget not found"
 
       - name: Package
         shell: pwsh
@@ -87,13 +79,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $src = Join-Path $env:GITHUB_WORKSPACE 'sing-box-for-windows/build/SFW-win-x64'
           if (!(Test-Path (Join-Path $src 'SFW.exe'))) {
-            throw "SFW.exe not found"
+            throw "SFW.exe not found at $src"
           }
           Compress-Archive -Path "$src/*" -DestinationPath "SFW-win-x64.zip" -Force
 
-      - name: Upload Release
+      - name: Upload Release Asset
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create "auto-build-$(Get-Date -Format yyyyMMddHHmm)" "SFW-win-x64.zip" --prerelease
+          $tag = "auto-build-$(Get-Date -Format yyyyMMddHHmm)"
+          gh release create $tag "SFW-win-x64.zip" --prerelease
