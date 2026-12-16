@@ -1,4 +1,4 @@
-name: Build
+name: Build sing-box-for-windows
 
 on:
   workflow_dispatch:
@@ -28,6 +28,7 @@ env:
   SING_BOX_REPOSITORY: SagerNet/sing-box
   SING_BOX_REF: ${{ inputs.sing_box_ref || 'testing' }}
   DOTNET_VERSION: 11.0.x
+  ZIG_VERSION: 0.17.1
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -62,6 +63,21 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Zig
+        shell: pwsh
+        run: |
+          # sing-ffi requires Zig as the C compiler when cross-compiling
+          # the amd64 + arm64 Windows targets into one NuGet package.
+          $ProgressPreference = 'SilentlyContinue'
+          $version = $env:ZIG_VERSION
+          $archive = Join-Path $env:RUNNER_TEMP 'zig.zip'
+          Invoke-WebRequest -Uri "https://ziglang.org/download/$version/zig-x86_64-windows-$version.zip" -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $env:RUNNER_TEMP -Force
+          $zigDir = Join-Path $env:RUNNER_TEMP "zig-x86_64-windows-$version"
+          $zigDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $zigDir 'zig.exe') version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Resolve version
         shell: pwsh
