@@ -21,12 +21,12 @@ jobs:
           path: sing-box-for-windows
           persist-credentials: false
 
-      - name: Checkout sing-box core (inside, native layout)
+      - name: Checkout sing-box core (sibling, ../sing-box)
         uses: actions/checkout@v4
         with:
           repository: SagerNet/sing-box
           ref: testing
-          path: sing-box-for-windows/sing-box
+          path: sing-box
           persist-credentials: false
 
       - name: Setup Go
@@ -54,33 +54,27 @@ jobs:
           install: make mingw-w64-ucrt-x86_64-gcc
           path-type: inherit
 
-      - name: Debug layout and files
+      - name: Debug layout
         shell: msys2 {0}
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
-          echo "===== pwd ====="
-          pwd
-          echo "===== dir list ====="
-          ls -la
-          echo "===== sing-box subdir ====="
-          ls -la sing-box/
-          echo "===== Build.ps1 content head ====="
-          head -n 30 Build.ps1
+          echo "pwd: $(pwd)"
+          echo "ls ../"
+          ls -la ../
+          echo "ls ../sing-box"
+          ls -la ../sing-box || true
 
       - name: Build SFW
         shell: msys2 {0}
         env:
-          # 原生布局下，SING_BOX 默认为 ./sing-box，一般可以不覆盖
           MSYS2_ARG_CONV_EXCL: "*"
           PATH: ${{ steps.setup-zig.outputs.ZIG_PATH }}:/ucrt64/bin:/usr/bin:/bin:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
-          echo "===== make build ARCH=x64 ====="
-          make build ARCH=x64 VERSION="1.15.0-beta.1"
-          echo "===== build folder ====="
-          ls -la build/ || true
+          make build ARCH=x64
+          ls -la build/
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
