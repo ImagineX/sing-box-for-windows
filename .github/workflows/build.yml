@@ -18,7 +18,7 @@ jobs:
       - name: Checkout sing-box-for-windows
         uses: actions/checkout@v4
         with:
-          repository: SagerNet/sing-box-for-windows
+          repository: SagerNet/sing-box
           ref: dev
           path: sing-box-for-windows
           persist-credentials: false
@@ -53,7 +53,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: make
+          install: make mingw-w64-ucrt-x86_64-gcc
           path-type: inherit
 
       - name: Build SFW
@@ -68,6 +68,9 @@ jobs:
           echo "===== Check zig in MSYS2 PATH ====="
           which zig
           zig version
+          echo "===== Check gcc ====="
+          which gcc
+          gcc --version
           echo "===== make build ARCH=x64 ====="
           make build ARCH=x64
           echo "===== Check nuget output ====="
