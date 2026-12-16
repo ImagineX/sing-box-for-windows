@@ -56,7 +56,6 @@ jobs:
         env:
           SING_BOX: ../sing-box
           MSYS2_ARG_CONV_EXCL: "*"
-          CC: "zig cc"
         working-directory: sing-box-for-windows
         run: |
           set -euo pipefail
@@ -66,7 +65,10 @@ jobs:
           dotnet --version
           echo "Make:"
           make --version
+          echo "Zig check:"
+          which zig
           zig version
+          make libbox
           make build ARCH=x64
 
       - name: Package build output
