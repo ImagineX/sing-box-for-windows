@@ -43,12 +43,18 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      # ✅ 官方同款：独立安装 Windows 原生 Zig
+      - name: Setup Zig
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.13.0
+
       - name: Set up MSYS2 tools
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          install: make zip mingw-w64-ucrt-x86_64-zig
+          install: make zip
           path-type: inherit
 
       - name: Build Windows x64
@@ -68,6 +74,7 @@ jobs:
           echo "Zig check:"
           which zig
           zig version
+          # 分步执行，优先验证 libbox 是否编译成功
           make libbox
           make build ARCH=x64
 
