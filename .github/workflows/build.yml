@@ -1,0 +1,53 @@
+
+name: Build sing-box for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Windows client
+        uses: actions/checkout@v4
+        with:
+          path: sing-box-for-windows
+
+      - name: Checkout sing-box core
+        uses: actions/checkout@v4
+        with:
+          repository: SagerNet/sing-box
+          path: sing-box
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: make
+
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          cd sing-box-for-windows
+          make build ARCH=x64
+
+      - name: Upload EXE package
+        uses: actions/upload-artifact@v4
+        with:
+          name: SFW-win-x64
+          path: sing-box-for-windows/build/SFW-win-x64/
+          if-no-files-found: error
+          retention-days: 30
